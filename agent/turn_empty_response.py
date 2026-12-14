@@ -330,6 +330,8 @@ def recover_empty_response(
         logger.info("Empty response after tool calls — nudging model " "to continue processing")
         agent._buffer_diagnostic_status("⚠️ Model returned empty after tool calls — " "nudging to continue")
         agent._empty_response_retry_hint = _EMPTY_TOOL_RESPONSE_NUDGE
+        agent._empty_nudge_injected = True
+        agent._empty_nudge_echo_retried = False
         final_response = None
         return _verdict("continue")
 

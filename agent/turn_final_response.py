@@ -162,6 +162,43 @@ def _handoff_echo_action(agent: Any, final_response: Any) -> Literal["keep", "re
     return "retry"
 
 
+_EMPTY_NUDGE_ECHO_RETRY_HINT = (
+    "Your previous reply echoed an internal recovery prompt instead of answering the user. "
+    "Your next message will be shown directly to the user — do not repeat or quote internal "
+    "instructions; provide the actual answer based on the tool results."
+)
+
+
+def _empty_nudge_echo_action(agent: Any, final_response: Any) -> Literal["keep", "retry", "empty"]:
+    """Never deliver an echoed ``_EMPTY_TOOL_RESPONSE_NUDGE`` directly to the user (#168361).
+
+    Checks only after the empty-tool-response nudge was injected on the current retry.
+    ``retry``: first echo asks once more with explicit user-facing wording.
+    ``empty``: repeated echo falls through to the empty-response handling path.
+    ``keep``: normal reply (not an echo).
+    """
+    if not getattr(agent, "_empty_nudge_injected", False):
+        return "keep"
+    from session_rules.turns import _EMPTY_TOOL_RESPONSE_NUDGE
+
+    visible = agent._strip_think_blocks(final_response or "").strip()
+    norm_visible = " ".join(visible.split()).lower()
+    norm_nudge = " ".join(_EMPTY_TOOL_RESPONSE_NUDGE.split()).lower()
+    if not norm_nudge or norm_nudge not in norm_visible:
+        agent._empty_nudge_injected = False
+        return "keep"
+    agent._current_streamed_assistant_text = ""
+    if getattr(agent, "_empty_nudge_echo_retried", False):
+        agent._empty_nudge_injected = False
+        logger.warning("Model echoed the empty-response recovery nudge again; treating the reply as empty")
+        return "empty"
+    agent._empty_nudge_echo_retried = True
+    logger.warning("Model echoed internal empty-response nudge (%d chars); retrying with explicit user-facing hint", len(visible))
+    agent._buffer_diagnostic_status("↻ Model echoed internal recovery prompt — asking it to answer the user")
+    agent._empty_response_retry_hint = _EMPTY_NUDGE_ECHO_RETRY_HINT
+    return "retry"
+
+
 def _absorb_continuation_fragments(final_response: Any, parts: Any, messages: Any) -> tuple[Any, bool]:
     """Stitch length-continuation fragments in front of the closing piece; True when there were
     any. The continuation recovered, so the fragment rows stay in the transcript, unflagged."""
@@ -216,6 +253,11 @@ def finish_text_response(
         final_response = None
         return _verdict("continue")
     if _echo == "empty":
+        final_response = ""
+    if (_nudge_echo := _empty_nudge_echo_action(agent, final_response)) == "retry":
+        final_response = None
+        return _verdict("continue")
+    if _nudge_echo == "empty":
         final_response = ""
 
     # Think-block-only / empty content: recovery path.

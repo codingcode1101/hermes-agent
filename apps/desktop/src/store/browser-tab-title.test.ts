@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { $workspaceOwnerLabels, setWorkspaceOwnerLabel } from '@/components/pane-shell/workspace-scope'
 import { createClientSessionState } from '@/lib/chat-runtime'
 import type { SessionInfo } from '@/types/hermes'
 
 import { makeSessionInfo } from '../test/session-info'
 
 import { type BrowserTabStatus, browserTabTitle, installBrowserTabTitle } from './browser-tab-title'
-import { $selectedStoredSessionId, $sessions, $unreadFinishedSessionIds, setSessions } from './session'
-import { clearAllSessionStates, publishSessionState } from './session-states'
+import {
+  $selectedStoredSessionId,
+  $sessions,
+  $unreadFinishedSessionIds,
+  setCronSessions,
+  setMessagingSessions,
+  setSessions
+} from './session'
+import { $botChatScopes, clearAllSessionStates, publishSessionState } from './session-states'
 import { $sessionSeenCounts, $unreadFinishedMarkers } from './session-unread'
 
 const row = (over: Partial<SessionInfo>): SessionInfo => makeSessionInfo({ message_count: 3, ...over })
@@ -28,6 +36,10 @@ function reset() {
 
   uninstall = () => {}
   clearAllSessionStates()
+  $botChatScopes.set({})
+  $workspaceOwnerLabels.set({})
+  setCronSessions([])
+  setMessagingSessions([])
   $sessions.set([])
   $selectedStoredSessionId.set(null)
   $sessionSeenCounts.set({})
@@ -94,6 +106,39 @@ describe('installBrowserTabTitle', () => {
     // Nothing is left to mark ahead of the caption, which names the owner.
     expect(document.title.startsWith('Draft essay')).toBe(true)
     expect(document.title).toContain('writer')
+  })
+
+  it.each([
+    ['messaging', setMessagingSessions, 'Telegram support'],
+    ['cron', setCronSessions, 'Daily report']
+  ] as const)('shows the focused %s title when its row loads', (id, setRows, title) => {
+    document.documentElement.dataset.hermesDesktopHost = 'browser'
+    $selectedStoredSessionId.set(id)
+    uninstall = installBrowserTabTitle()
+
+    expect(document.title).toBe('Hermes')
+
+    setRows([row({ id, title })])
+    expect(document.title).toBe(tabTitle({ caption: title }))
+  })
+
+  it('uses the bot label for a canonical main chat without a row or tile', () => {
+    document.documentElement.dataset.hermesDesktopHost = 'browser'
+    $selectedStoredSessionId.set('bot-chat')
+    uninstall = installBrowserTabTitle()
+
+    setWorkspaceOwnerLabel('agent', 'Research')
+    $botChatScopes.set({
+      'bot-chat': {
+        workspaceMode: 'bots',
+        workspaceOwnerKey: 'agent',
+        workspaceTabTitle: 'Bot Chat'
+      }
+    })
+    expect(document.title).toBe(tabTitle({ caption: 'Research' }))
+
+    setWorkspaceOwnerLabel('agent', 'Research assistant')
+    expect(document.title).toBe(tabTitle({ caption: 'Research assistant' }))
   })
 
   it('never puts unsent or untitled text in the tab', () => {

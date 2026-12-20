@@ -23,10 +23,17 @@ import { hostHas } from '@/lib/host-capabilities'
 
 import { $tabFlashText } from './browser-tab-attention'
 import { normalizeProfileKey } from './profile'
-import { $sessions, sessionMatchesStoredId } from './session'
+import {
+  $cronSessions,
+  $messagingSessions,
+  $sessions,
+  $unlistedSessionOwnerRows,
+  ownerLookupSessionRows,
+  sessionMatchesStoredId
+} from './session'
 import { $unreadSessionCount } from './session-dot-state'
 import { $focusedStoredSessionId } from './session-focus'
-import { $attentionSessionIds, $sessionTiles, $workingSessionIds } from './session-states'
+import { $attentionSessionIds, $botChatScopes, $sessionTiles, $workingSessionIds } from './session-states'
 
 const APP_NAME = 'Hermes'
 
@@ -51,24 +58,33 @@ export function browserTabTitle({ caption, needsInput, unread, working }: Browse
 }
 
 const $focusedCaption = computed(
-  [$focusedStoredSessionId, $sessions, $sessionTiles, $workspaceOwnerLabels],
-  (focused, sessions, tiles) => {
+  [
+    $focusedStoredSessionId,
+    $sessions,
+    $cronSessions,
+    $messagingSessions,
+    $unlistedSessionOwnerRows,
+    $sessionTiles,
+    $botChatScopes,
+    $workspaceOwnerLabels
+  ],
+  focused => {
     if (!focused) {
       return ''
     }
 
-    const row = sessions.find(session => sessionMatchesStoredId(session, focused))
-    const tile = tiles.find(candidate => candidate.storedSessionId === focused)
-    // Hidden relationship chats (canonical Bot Chats) are absent from the list;
-    // their tab keeps a stable title, which the owner label then replaces.
-    const title = row?.title?.trim() || tile?.workspaceTabTitle || ''
+    const row = ownerLookupSessionRows().find(session => sessionMatchesStoredId(session, focused))
+    const tile = $sessionTiles.get().find(candidate => candidate.storedSessionId === focused)
+    const scope = tile ?? $botChatScopes.get()[focused]
+    // A main Bot Chat can have neither a listed row nor a tile.
+    const title = row?.title?.trim() || scope?.workspaceTabTitle || ''
 
     if (!title) {
       return ''
     }
 
-    const caption = workspaceOwnerTitle(title, tile)
-    const profile = normalizeProfileKey(row?.profile ?? tile?.ownerProfile)
+    const caption = workspaceOwnerTitle(title, scope)
+    const profile = normalizeProfileKey(row?.profile ?? scope?.ownerProfile)
 
     // A bot's own name already says whose chat this is.
     return caption === title && profile !== 'default' ? `${caption} — ${profile}` : caption
